@@ -87,11 +87,11 @@ test('lists what will be lost', () => {
 });
 
 test('too long: truncated to the cap', () => {
-  const ms = Array.from({ length: 120 }, (_, i) => `<measure number="${i + 1}">${i ? '' : attrs()}${note('C4', 4)}</measure>`).join('');
+  const ms = Array.from({ length: 150 }, (_, i) => `<measure number="${i + 1}">${i ? '' : attrs()}${note('C4', 4)}</measure>`).join('');
   const r = fromMusicXML(score(ms));
-  assert.equal(r.tune.measures, 96);
-  assert.equal(r.truncated, 120);
-  assert.equal(r.tune.events.length, 96);
+  assert.equal(r.tune.measures, 120);
+  assert.equal(r.truncated, 150);
+  assert.equal(r.tune.events.length, 120);
 });
 
 test('2/2 becomes 4/4; 12/8 becomes 6/8; 5/4 is refused with the measure', () => {
