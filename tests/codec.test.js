@@ -89,7 +89,7 @@ test('garbage and newer versions never throw', () => {
 });
 
 test('out-of-range header values are clamped', () => {
-  const bytes = [0x10, 0xe8, 0x07, 0x30, 0x63]; // bpm 1000, measures 99
+  const bytes = [0x10, 0xe8, 0x07, 0x30, 0xc8, 0x01]; // bpm 1000, measures 200
   const r = decode('#1.' + Buffer.from(bytes).toString('base64url'));
   assert.equal(r.tune.bpm, 240);
   assert.equal(r.tune.measures, MAX_MEASURES);
