@@ -3,6 +3,8 @@
 # TuneShare
 Web app to create and share simple, short melodies through URLs.
 
+**▶ Try it now: [bofstein.github.io/TuneShare](https://bofstein.github.io/TuneShare/)**
+
 Write up to 120 measures on a staff, play them back, and share the whole tune
 as a link. The link *is* the document: everything is encoded in the URL
 fragment, and there is no server.
