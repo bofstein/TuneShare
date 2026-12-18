@@ -20,7 +20,8 @@ message Tune {
   bytes    voice    = 10; // v2: the first staff's notes, rests and chords as a bit stream
   string   arranger = 12; // ≤ 60 chars, UTF-8; absent = none
   uint32   instrument = 11; // index into src/instruments.js INSTRUMENTS; 0/absent = soft synth
-  // 12+ reserved for future fields (e.g. tie flags, swing)
+  bytes    ties     = 13; // v2: indices of first-staff events tied to the next event, as Exp-Golomb gaps (src/voice.js writeTies)
+  // 14+ reserved for future fields (e.g. swing)
 }
 
 // v1 only.
@@ -35,6 +36,7 @@ message Staff {
   bytes events = 2;           // v1 only: same packing as Tune.events
   repeated Chord chords = 3;  // v1 only
   bytes voice  = 4;           // v2: same bit stream as Tune.voice; may copy from the first staff
+  bytes ties   = 5;           // v2: same as Tune.ties, for this staff's events
 }
 
 enum Clef    { TREBLE = 0; BASS = 1; }
