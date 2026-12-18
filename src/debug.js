@@ -3,7 +3,7 @@
 // malformed fields show up too, then names known fields from src/tune.proto.
 // Pure, no DOM.
 import { fromB64, unpack12, codeEvent } from './codec.js';
-import { parseVoice, resolveVoice } from './voice.js';
+import { parseVoice, resolveVoice, readTies } from './voice.js';
 import { DUR_NAME, LETTERS, TIMES } from './theory.js';
 import { INSTRUMENTS } from './instruments.js';
 
@@ -14,8 +14,8 @@ const FIELDS = {
 const CHORD_FIELDS = { 1: 'index', 2: 'tones' };
 const STAFF_FIELDS = { 1: 'clef', 2: 'events', 3: 'chord' };
 // v2 links: the note data is one bit-stream "voice" per staff (src/voice.js).
-const FIELDS_V2 = { 1: 'title', 2: 'bpm', 3: 'key', 4: 'clef', 5: 'time', 6: 'measures', 9: 'staff2', 10: 'voice', 11: 'instrument', 12: 'arranger' };
-const STAFF_FIELDS_V2 = { 1: 'clef', 4: 'voice' };
+const FIELDS_V2 = { 1: 'title', 2: 'bpm', 3: 'key', 4: 'clef', 5: 'time', 6: 'measures', 9: 'staff2', 10: 'voice', 11: 'instrument', 12: 'arranger', 13: 'ties' };
+const STAFF_FIELDS_V2 = { 1: 'clef', 4: 'voice', 5: 'ties' };
 
 const hex = bytes => bytes.map(b => b.toString(16).padStart(2, '0')).join(' ');
 const pitchName = p => LETTERS[p.step] + (['♭', '', '♯'][p.alter + 1]) + p.oct;
@@ -128,6 +128,7 @@ function fieldLines(f, names, indent, ctx = {}) {
     }
     if (names === FIELDS_V2 && f.field === 10) lines.push(...voiceLines(f.bytes, ctx.key, ctx.clef, [], sub).lines);
     if (names === STAFF_FIELDS_V2 && f.field === 4) lines.push(...voiceLines(f.bytes, ctx.key, ctx.clef, ctx.history, sub).lines);
+    if ((names === FIELDS_V2 && f.field === 13) || (names === STAFF_FIELDS_V2 && f.field === 5)) lines.push(`${sub}tied to the next note: events ${readTies(f.bytes).join(', ') || '(none)'}`);
     if ((names === FIELDS && f.field === 8) || (names === STAFF_FIELDS && f.field === 3)) {
       const sub8 = walk(f.bytes);
       if (!sub8.some(g => g.field === 1)) lines.push(`${sub}(index absent → 0)`);

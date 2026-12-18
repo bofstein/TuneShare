@@ -24,6 +24,7 @@ export function initKeyboard({
   onTypeRest,
   onSetDur,
   onToggleDotted,
+  onToggleTie,
   onSwitchStaff,
   onSetAlter,
   onSwapSel,
@@ -99,6 +100,8 @@ export function initKeyboard({
       onSetDur([4, 3, 2, 1, 0][+key - 1]);
     } else if (key === '.') {
       onToggleDotted();
+    } else if ((key === 't' || key === 'T') && !e.altKey) {
+      onToggleTie();
     } else if ((key === 'ArrowUp' || key === 'ArrowDown') && e.altKey) {
       onSwitchStaff(key === 'ArrowUp' ? -1 : 1);
     } else if (key === 'ArrowUp') {

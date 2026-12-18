@@ -391,3 +391,17 @@ export function pasteEvents(tune, cursor, clip) {
     staff: s,
   };
 }
+
+/**
+ * Tie the selected note to the next one (or untie it). If the next event doesn't share a pitch,
+ * a tied copy of the note is added after it and selected, so repeating the action extends the chain.
+ */
+export function toggleTie(tune, cursor) {
+  const sel = selectedEvent(tune, cursor);
+  if (!sel || sel.rest) return null;
+  const s = staffIdx(cursor);
+  const r = M.toggleTie(M.staffView(tune, s), selectedIndex(cursor));
+  if (r.error) return { result: r, staff: s };
+  const added = r.index !== selectedIndex(cursor);
+  return { result: r, cursor: { type: 'note', index: r.index, tone: added ? 0 : cursor.tone || 0, staff: s }, staff: s };
+}

@@ -45,6 +45,7 @@ import {
   swapSel,
   switchStaff,
   toggleDotted,
+  toggleTie,
   twoStaves,
   typeLetter,
   typeRest,
@@ -318,6 +319,7 @@ initKeyboard({
   onTypeRest: () => edit(() => applyOp(typeRest(store.tune, store.cursor, activeDur())))(),
   onSetDur: base => edit(() => applyOp(setDuration(store.tune, store.cursor, base)))(),
   onToggleDotted: () => edit(() => applyOp(toggleDotted(store.tune, store.cursor, inputDur)))(),
+  onToggleTie: () => edit(() => applyOp(toggleTie(store.tune, store.cursor)))(),
   onSwitchStaff: dir => {
     if (!lay) return;
     const next = switchStaff(store.cursor, lay.geo.staves, M.staffCount(store.tune), dir);
@@ -366,6 +368,8 @@ function sync() {
   $('dot').classList.toggle('on', dur >= 5);
   $('dot').disabled = !canDot(dur) && dur < 5;
   $('rest').classList.toggle('on', !!(sel && sel.rest));
+  $('tie').disabled = !(sel && !sel.rest);
+  $('tie').classList.toggle('on', !!(sel && sel.tie));
   const isNote = !!(sel && !sel.rest), sp = selectedPitch(store.tune, store.cursor);
   document.querySelectorAll('[data-alter]').forEach(b => {
     const a = +b.dataset.alter;
@@ -427,6 +431,7 @@ function syncPlay() {
 
 // ---------- toolbar & tune settings events ----------
 $('dot').onclick = edit(() => applyOp(toggleDotted(store.tune, store.cursor, inputDur)));
+$('tie').onclick = edit(() => applyOp(toggleTie(store.tune, store.cursor)));
 $('rest').onclick = edit(() => applyOp(typeRest(store.tune, store.cursor, activeDur())));
 document.querySelectorAll('[data-alter]').forEach(b => {
   b.onclick = edit(() => applyOp(setAlter(store.tune, store.cursor, +b.dataset.alter)));

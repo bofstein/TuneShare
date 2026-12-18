@@ -71,6 +71,7 @@ export function formatHint(selectedEvent) {
       tabHint +
       `<span>${kbd('⇧')}+${kbd('↑')}${kbd('↓')} octave</span>` +
       `<span>${kbd('1')}–${kbd('5')} length</span>` +
+      (selectedEvent.rest ? '' : `<span>${kbd('T')} tie</span>`) +
       `<span>${kbd('#')} ${kbd('-')} ${kbd('=')} accidentals</span>` +
       `<span>${kbd('A')}–${kbd('G')} insert after</span>` +
       `<span>${kbd('⌫')} delete</span>` +

@@ -28,7 +28,8 @@ Working notes and drafts go in `context/`, which is gitignored and local only.
 | A second staff, played together with the first, with its own clef | More than two staves |
 | Treble and bass clef; all 15 key signatures | Changing key, clef or tempo partway through |
 | 2/4, 3/4, 4/4, 6/8 | Other time signatures (they can be added later without breaking links) |
-| Whole to 16th notes; dotted half, quarter and 8th; rests | Triplets, 32nds, dotted 16ths, user-entered ties and slurs |
+| Whole to 16th notes; dotted half, quarter and 8th; rests | Triplets, 32nds, dotted 16ths, slurs |
+| Ties between notes of the same pitch, chained over any number of notes | Ties to a different pitch (that is a slur) |
 | Sharps, flats, naturals | Double sharps and flats |
 | Tempo 40–240 BPM (quarter-note beat), title up to 60 chars | Dynamics, articulations, repeats, instrument choice |
 | Playback with loop, undo/redo, copy link | MIDI/MusicXML import or export, server storage |
@@ -48,6 +49,14 @@ Working notes and drafts go in `context/`, which is gitignored and local only.
   entered first. The limit, `MAX_CHORD_NOTES` in `src/model.js` (5), is an
   editor setting: the URL format allows any number, so the limit can be
   raised without breaking links. Two notes can't share a line or space.
+- **Ties:** a note event with `tie: true` is tied to the next event of its
+  staff. Every pitch the two share (same letter, octave and alteration)
+  sounds once, for both lengths, so a chain of ties is one long note; a chord
+  ties only its shared pitches. The flag is only kept where the next event is
+  a note with a shared pitch: edits run `tidyTies` (`src/model.js`), which
+  drops a tie an edit has broken (a pitch change, a deletion, a rest inserted
+  in between). Ties a note makes across a bar line are separate and implicit
+  (see above).
 - **Second staff:** `tune.staff2 = {clef, events}`, absent for one staff.
   The first staff stays in `tune.clef` and `tune.events`, so one-staff code
   and links are unchanged. Both staves share every other header field
@@ -101,10 +110,16 @@ https://bofstein.github.io/TuneShare/#2.<base64url payload>
 - Header fields: `title = 1`, `bpm = 2`, `key = 3` (zigzag), `clef = 4`
   (1 = bass), `time = 5` (index into 4/4, 3/4, 2/4, 6/8), `measures = 6`,
   `instrument = 11` (index into `INSTRUMENTS`; absent = Soft synth; an unknown
-  index falls back to the default).
+  index falls back to the default), `ties = 13` (below).
   `voice = 10` is the first staff. `staff2 = 9` is
-  `Staff { Clef clef = 1; bytes voice = 4; }`; its presence, even with no
-  notes, means the tune has two staves.
+  `Staff { Clef clef = 1; bytes voice = 4; bytes ties = 5; }`; its presence,
+  even with no notes, means the tune has two staves.
+- **Ties** sit beside the voice, not in it: `ties = 13` (and `Staff.ties = 5`)
+  is a bit stream of Exp-Golomb numbers, each the gap to the next tied event
+  index (index − previous index − 1, the first from −1), zero-padded. Keeping
+  them out of the voice means old links are unchanged, the `2.` version holds,
+  and an older app opening a tune with ties just plays repeated notes. A tie
+  that doesn't join two notes with a shared pitch is dropped on decode.
 - **Old links keep working.** `1.` links (12-bit events in field 7, chords in
   field 8, second staff with fields 2 and 3) are still read by the same
   decoder, and the app rewrites them as `2.` links as soon as it loads one
@@ -227,7 +242,12 @@ lenient decoding of truncated links.
   both. Spacing is shared, so notes that sound together line up.
 - **Chords** stack on one stem. Notes a second apart sit on opposite sides of
   the stem, accidentals stagger into columns (a column holds accidentals at
-  least a sixth apart), and a tied chord ties every note.
+  least a sixth apart), and a tied chord ties every note. A tie between two
+  events ties only the pitches they share. A note tied over a bar line shows
+  no accidental (the bar's accidental state is untouched by it).
+- **Tied notes sound once** (`collectNotes` in `src/audio.js`): the first note
+  of a chain plays for the whole chain, ringing as the chain's last note would,
+  and later notes add no new attack unless playback starts on them.
 - **Spacing uses standard music notation flow** (LilyPond / Gould duration spring model):
   doubling note duration adds a fixed increment of space rather than doubling width,
   avoiding isolated voids on long notes while giving short notes comfortable breathing room.
@@ -290,6 +310,9 @@ lenient decoding of truncated links.
   (`↑`/`↓` a half step, `Ctrl`+`↑`/`↓` along the key's scale, `Shift` an octave).
   `Shift`+letter adds a note to the selected chord, and `Tab` moves between
   its notes. `Alt`+`↑`/`↓` moves to the other staff at the same beat.
+  `T` ties the selected note to the next one (or unties it); if the next note
+  doesn't share a pitch, a tied copy is added and selected, so `T` `T` makes
+  a three-note chain.
 - **The cursor belongs to one staff** (the active staff). Typing and the
   clef setting apply to it; clicking a staff makes it active.
 - **Colours have fixed meanings:** the selection is indigo, the note playing
@@ -340,6 +363,6 @@ tests/                     unit tests for codec, voice, debug, model, layout, ed
 
 "Open" reads `.musicxml`, `.xml` and compressed `.mxl` (src/musicxml-import.js, with a small pure-JS XML reader in src/xml.js so tests run in node). It imports only what the tune model holds: the first two staves (across parts), one voice per staff (other voices that line up become chord notes), up to 5 notes per chord (the top 5), key, time, clefs, tempo, title, arranger and instrument (General MIDI program, or a guess from the part name). Everything else is counted and listed in a confirm dialog before the current tune is replaced (undo brings it back).
 
-Best-effort fits: time signatures with the same bar length or a whole multiple (2/2 → 4/4, 12/8 → 6/8) are re-written, other clefs become treble or bass by where the notes sit, double sharps/flats are respelled, tuplets round to 16ths, tied notes merge when the total is a length TuneShare has. Scores past MAX_MEASURES are cut with a warning. Unsupported time signatures, percussion staves and unreadable files are refused with a message that names the part and measure.
+Best-effort fits: time signatures with the same bar length or a whole multiple (2/2 → 4/4, 12/8 → 6/8) are re-written, other clefs become treble or bass by where the notes sit, double sharps/flats are respelled, tuplets round to 16ths, tied notes merge when the total is a length TuneShare has, and otherwise stay tied; notes of lengths TuneShare can't write become tied shorter notes. Scores past MAX_MEASURES are cut with a warning. Unsupported time signatures, percussion staves and unreadable files are refused with a message that names the part and measure.
 
 Keeping it in step: the exporter's TYPE/CLEF/DIV tables and the instrument `gm` numbers are shared, and tests/musicxml-import.test.js round-trips random tunes through export → import. When the model gains a feature (say slurs), export it, read it in the importer, and remove it from the LOST table.
