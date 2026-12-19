@@ -3,7 +3,9 @@
 # TuneShare
 Web app to create and share simple, short melodies through URLs.
 
-Write up to 96 measures on a staff, play them back, and share the whole tune
+**▶ Try it now: [bofstein.github.io/TuneShare](https://bofstein.github.io/TuneShare/)**
+
+Write up to 120 measures on a staff, play them back, and share the whole tune
 as a link. The link *is* the document: everything is encoded in the URL
 fragment, and there is no server.
 
@@ -14,6 +16,8 @@ fragment, and there is no server.
   scale, `Shift` an octave); `←`/`→` move the selection.
 - `Shift`+`A`–`G` stacks a note onto the selected one to make a chord (up to
   5 notes); `Tab` moves between a chord's notes.
+- `T` ties the selected note to the next one of the same pitch (adding one if
+  needed), so it is held as one long note; press it again to extend the chain.
 - Or click the staff, or drag a note from the toolbar onto it.
 - **Staves: 2** in the settings adds a second staff (bass clef by default) that
   plays along with the first. Click either staff, or press `Alt`+`↑`/`↓`, to

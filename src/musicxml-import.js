@@ -6,7 +6,7 @@
 import { parseXml, kid, kids, textOf, walk } from './xml.js';
 import { DIV, CLEF } from './musicxml.js';
 import { LETTERS, SEMITONES, TIMES, TICKS_PER_MEASURE, TICKS_TO_DUR, DUR_TICKS, spellAligned } from './theory.js';
-import { MAX_MEASURES, MAX_CHORD_NOTES, withPitches } from './model.js';
+import { MAX_MEASURES, MAX_CHORD_NOTES, withPitches, shares, tidyTies } from './model.js';
 import { INSTRUMENTS, DEFAULT_INSTRUMENT, instrumentFromGm } from './instruments.js';
 
 // Elements TuneShare has no place for, by the name shown to the user.
@@ -261,13 +261,12 @@ function importScore(text) {
   }
 
   // Build each staff's event list.
-  const counts = { voices: 0, split: 0, chords: 0, rounded: 0, ties: 0 };
+  const counts = { voices: 0, split: 0, chords: 0, rounded: 0 };
   const staves = slots.map(s => buildEvents(s, tpm, counts));
   if (dropped.length) lose(`staves after the first two (${dropped.join(', ')})`);
   if (counts.voices) lose('extra voices on a staff (overlapping notes)', counts.voices);
   if (counts.rounded) changes.push(`${counts.rounded} note${counts.rounded > 1 ? 's were' : ' was'} rounded to the nearest 16th.`);
-  if (counts.split) changes.push(`${counts.split} note${counts.split > 1 ? 's' : ''} with lengths TuneShare can't write ${counts.split > 1 ? 'were' : 'was'} split into shorter notes.`);
-  if (counts.ties) changes.push(`${counts.ties} tie${counts.ties > 1 ? 's' : ''} couldn't be kept and became repeated notes.`);
+  if (counts.split) changes.push(`${counts.split} note${counts.split > 1 ? 's' : ''} with lengths TuneShare can't write ${counts.split > 1 ? 'were' : 'was'} split into shorter tied notes.`);
   if (counts.chords) changes.push(`${counts.chords} chord${counts.chords > 1 ? 's' : ''} with more than ${MAX_CHORD_NOTES} notes kept the top ${MAX_CHORD_NOTES}.`);
 
   // Measure count and the cap.
@@ -276,7 +275,7 @@ function importScore(text) {
   let measures = needed, truncated = 0;
   if (needed > MAX_MEASURES) {
     measures = MAX_MEASURES; truncated = needed;
-    for (let i = 0; i < staves.length; i++) staves[i] = cut(staves[i], MAX_MEASURES * tpm);
+    for (let i = 0; i < staves.length; i++) staves[i] = tidyTies(cut(staves[i], MAX_MEASURES * tpm));
   }
 
   const first = info[parts[0].attrs.id] || {};
@@ -347,19 +346,21 @@ function buildEvents(slot, tpm, counts) {
     let ps = [...new Map(n.pitches.map(p => [pitchKey(p), p])).values()].sort((a, b) => (b.oct * 7 + b.step) - (a.oct * 7 + a.step));
     if (ps.length > MAX_CHORD_NOTES) { counts.chords++; ps = ps.slice(0, MAX_CHORD_NOTES); }
     ps.reverse();                                            // lowest first, like notes added on the staff
-    if (n.tieStop && prev && prev.end === t && sameChord(prev.ps, ps)) {
+    const tiedIn = n.tieStop && prev && prev.end === t;
+    if (tiedIn && sameChord(prev.ps, ps)) {
       const total = DUR_TICKS[prev.ev.dur] + n.len;
       if (LEGAL.has(total)) { prev.ev.dur = TICKS_TO_DUR[total]; prev.end += n.len; t += n.len; continue; }
-      counts.ties++;
     }
+    if (tiedIn && shares(prev.ev, withPitches({ dur: 0 }, ps))) prev.ev.tie = true;
     const pieces = lengths(n.len);
     if (pieces.length > 1) counts.split++;
-    for (const v of pieces) {
+    pieces.forEach((v, k) => {
       const ev = withPitches({ dur: TICKS_TO_DUR[v] }, ps);
+      if (k < pieces.length - 1) ev.tie = true;              // a split note stays one sound
       out.push(ev);
       t += v;
       prev = { ev, ps, end: t };
-    }
+    });
   }
   return out;
 }

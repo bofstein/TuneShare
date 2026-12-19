@@ -260,3 +260,27 @@ export function planVoice(events, key, clef, history = []) {
   }
   return { count: events.length, flags, ops };
 }
+
+// ---------- ties ----------
+// Ties are kept beside the voice, not in it (Tune field 13, Staff field 5), so links from before ties
+// decode unchanged and an older app still opens a tune with ties (it plays them as repeated notes).
+// The field is a bit stream of Exp-Golomb gaps: each tied event's index minus the previous one's,
+// minus 1 (the first counts from −1). Zero padding at the end reads as "no more".
+
+/** Events → tie bytes (empty when nothing is tied). */
+export function writeTies(events) {
+  const w = new BitWriter();
+  let prev = -1;
+  events.forEach((e, i) => { if (e.tie) { w.eg(i - prev - 1); prev = i; } });
+  return w.bytes();
+}
+
+/** Tie bytes → ascending event indices. Lenient: stops at the end or at anything unreadable. */
+export function readTies(bytes) {
+  const r = new BitReader(bytes), out = [];
+  let prev = -1;
+  try {
+    while (r.pos < r.end && out.length < MAX_VOICE_EVENTS) { prev += r.eg() + 1; out.push(prev); }
+  } catch { /* padding or a cut-off number: done */ }
+  return out;
+}

@@ -1,7 +1,7 @@
 // Tune → positioned drawing primitives + geometry for hit-testing. Pure, no DOM.
 // Rules: DESIGN.md, "Rendering and audio".
 import { BEAT_TICKS, CLEFS, TICKS_PER_MEASURE, keyAlter, spell, spellAligned, ticksOf } from './theory.js';
-import { pitchesOf, staffList } from './model.js';
+import { pitchesOf, samePitch, staffList } from './model.js';
 
 export const G = {
   gClef: '', fClef: '', nhW: '', nhH: '', nhB: '', dot: '',
@@ -13,11 +13,16 @@ const tsGlyph = n => String(n).split('').map(c => String.fromCharCode(0xE080 + +
 const KS_SHARP_POS = [8, 5, 9, 6, 3, 7, 4], KS_FLAT_POS = [4, 7, 3, 6, 2, 5, 1];   // treble; bass = −2
 const REST_GLYPH = { 16: G.rW, 12: G.rH, 8: G.rH, 6: G.rQ, 4: G.rQ, 3: G.r8, 2: G.r8, 1: G.r16 };
 
+// A tie joins piece p to the next piece q: p.tieTo = q, q.tieFrom = p. Only the pitches both share are tied
+// (all of them inside one event; for a tie between events, see `tie` in model.js). tiedPitch says which.
+const link = (p, q) => { p.tieTo = q; q.tieFrom = p; };
+export const tiedPitch = (q, pitch) => !!q && pitchesOf(q.e).some(o => samePitch(o, pitch));
+
 /** Split events at bar lines and spell each piece; append implicit rests. */
 export function buildPieces(tune) {
   const tpm = TICKS_PER_MEASURE[tune.time];
   const pcs = [];
-  let t = 0;
+  let t = 0, prevLast = null;          // last piece of the previous event, for ties between events
   tune.events.forEach((e, i) => {
     let rem = ticksOf(e), first = true;
     const chain = [];
@@ -29,7 +34,9 @@ export function buildPieces(tune) {
       }
       rem -= len;
     }
-    if (!e.rest) for (let k = 0; k < chain.length - 1; k++) chain[k].tieTo = chain[k + 1];
+    if (!e.rest) for (let k = 0; k < chain.length - 1; k++) link(chain[k], chain[k + 1]);
+    if (prevLast?.e.tie && !e.rest) link(prevLast, chain[0]);
+    prevLast = chain[chain.length - 1];
   });
   const usedTicks = t, empties = [];
   for (let m = Math.floor(usedTicks / tpm); m < tune.measures; m++) {
@@ -76,6 +83,7 @@ export function assignAccidentals(pcs, key) {
     if (p.m !== curM) { curM = p.m; state = new Map(); }
     if (p.rest || !p.first) continue;
     for (const h of p.heads) {
+      if (p.tieFrom && tiedPitch(p.tieFrom, h)) continue;    // a tied-over note shows no accidental
       const cur = state.has(h.pos) ? state.get(h.pos) : keyAlter(key, h.step);
       if (h.alter !== cur) { h.acc = h.alter === 1 ? G.sharp : h.alter === -1 ? G.flat : G.nat; state.set(h.pos, h.alter); }
     }
@@ -421,7 +429,8 @@ export function layout(tune, { width, perSys = 4, sp = 10 }) {
         const q = p.tieTo, n = p.heads.length;
         p.heads.forEach((h, i) => {
           const side = n === 1 ? (p.up ? 1 : -1) : i >= n / 2 ? -1 : 1;     // upper notes tie above, lower below
-          const qh = q.heads.find(o => o.t === h.t) || q.heads[i];
+          const qh = q.heads.find(o => samePitch(o, h));
+          if (!qh) return;                                                   // not tied: the next chord lacks this pitch
           const y = Y(p.k, h.pos) + side * 0.62 * sp;
           if (q.k === p.k) add(p.ev, tieArc(right + 0.12 * sp, q.x + qh.side * q.hw - 0.12 * sp, y, side));
           else {

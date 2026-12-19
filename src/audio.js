@@ -1,6 +1,6 @@
 // Web Audio physical/spectral synth, per-pitch buffer cache, and lookahead scheduler. See DESIGN.md.
 import { freqOf, midiOf, ticksOf } from './theory.js';
-import { pitchesOf, staffList, used } from './model.js';
+import { pitchesOf, samePitch, staffList, used } from './model.js';
 
 export const SYNTH_SR = 32000;
 const SUSTAINED = new Set(['violin', 'cello', 'trumpet', 'flute', 'sax', 'choir', 'synth']);
@@ -1208,9 +1208,18 @@ function collectNotes(tune, staves, startTime, fromTick, secPerTick, mt, pending
         // A fresh bow "grab" occurs at the start of a phrase (after a rest, at bar 0, or on a repeated bow stroke)
         const phraseStart = !prev || prev.rest || ps.some(p => prevPs.some(q => midiOf(p) === midiOf(q)));
         const t0 = startTime + (t - fromTick) * secPerTick, d = len * secPerTick;
-        const ringDur = phraseSustainTicks(st.events, i, t, mt, tune.instrument || instrument) * secPerTick;
+        const inst = tune.instrument || instrument;
+        const ringDur = phraseSustainTicks(st.events, i, t, mt, inst) * secPerTick;
         const level = chordLevel(ps.length);
-        ps.forEach(p => pending.push({ midi: midiOf(p), t0, dur: ringDur, level, phraseStart }));
+        ps.forEach(p => {
+          // A pitch tied in from the previous note is already sounding (unless playback started on this note).
+          if (prev?.tie && t - ticksOf(prev) >= fromTick && pitchesOf(prev).some(q => samePitch(p, q))) return;
+          // A pitch tied onward sounds once, through the last note of its tie chain.
+          let j = i, tj = t;
+          while (st.events[j].tie && pitchesOf(st.events[j + 1]).some(q => samePitch(p, q))) { tj += ticksOf(st.events[j]); j++; }
+          const dur = j === i ? ringDur : (tj - t + phraseSustainTicks(st.events, j, tj, mt, inst)) * secPerTick;
+          pending.push({ midi: midiOf(p), t0, dur, level, phraseStart });
+        });
         schedule?.push({ key: `${s}:${i}`, t0, t1: t0 + d });
       } else if (t >= fromTick) {
         const t0 = startTime + (t - fromTick) * secPerTick, d = len * secPerTick;

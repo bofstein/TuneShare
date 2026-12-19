@@ -2,7 +2,7 @@
 // Rules: DESIGN.md, "Editing rules" (ripple editing, overflow trimming).
 import { TICKS_PER_MEASURE, TICKS_TO_DUR, spell, spellAligned, ticksOf } from './theory.js';
 
-export const MAX_MEASURES = 96;   // DESIGN.md, "Measure limit": why 96
+export const MAX_MEASURES = 120;  // DESIGN.md, "Measure limit": why 120
 
 // staff2 is absent for a one-staff tune.
 export const defaultTune = () => ({ title: '', bpm: 100, key: 0, clef: 'treble', time: '4/4', measures: 4, events: [] });
@@ -45,7 +45,7 @@ export function fit(events, cap) {
 
 const withEvents = (tune, events) => {
   const fitted = fit(events, capacity(tune));
-  return fitted ? { tune: { ...tune, events: fitted } } : { error: ERR_FULL };
+  return fitted ? { tune: { ...tune, events: tidyTies(fitted) } } : { error: ERR_FULL };
 };
 
 export const insert = (tune, index, event) =>
@@ -65,7 +65,7 @@ export function insertAtTick(tune, tick, event) {
   return withEvents(tune, [...tune.events, ...pad, event]);
 }
 
-export const remove = (tune, i) => ({ tune: { ...tune, events: tune.events.filter((_, k) => k !== i) } });
+export const remove = (tune, i) => ({ tune: { ...tune, events: tidyTies(tune.events.filter((_, k) => k !== i)) } });
 
 export function replace(tune, i, event) {
   const events = tune.events.slice();
@@ -80,7 +80,7 @@ export function swap(tune, i, dir) {
   if (j < 0 || j >= tune.events.length) return { tune };
   const events = tune.events.slice();
   [events[i], events[j]] = [events[j], events[i]];
-  return { tune: { ...tune, events } };
+  return { tune: { ...tune, events: tidyTies(events) } };
 }
 
 export function setMeasures(tune, n) {
@@ -114,6 +114,7 @@ export function withPitches(e, pitches) {
   const [main, ...rest] = pitches;
   const out = { dur: e.dur, ...pitchOnly(main) };
   if (rest.length) out.tones = rest.map(pitchOnly);
+  if (e.tie) out.tie = true;
   return out;
 }
 
@@ -182,3 +183,37 @@ export function removeStaff(t, s, discard = false) {
 /** Replace `count` events at `index` with `events` (count 0 = insert). Ripples like insert. */
 export const splice = (tune, index, count, events) =>
   withEvents(tune, [...tune.events.slice(0, index), ...events, ...tune.events.slice(index + count)]);
+
+// ---------- ties ----------
+// A note event with `tie: true` is tied to the next event of its staff: every pitch the two share
+// (same letter, octave and alteration) sounds once, for both lengths. Ties chain (A–A–A).
+// Invariant: `tie` is only set where the next event is a note sharing at least one pitch.
+// Edits keep it by running tidyTies, which drops ties an edit has broken.
+export const samePitch = (a, b) => a.step === b.step && a.oct === b.oct && a.alter === b.alter;
+export const shares = (a, b) => !!a && !!b && !a.rest && !b.rest && pitchesOf(a).some(p => pitchesOf(b).some(q => samePitch(p, q)));
+export const canTie = (events, i) => shares(events[i], events[i + 1]);
+
+/** Drop tie flags that no longer join two notes with a shared pitch. Returns `events` itself if none. */
+export function tidyTies(events) {
+  if (!events.some((e, i) => e.tie && !canTie(events, i))) return events;
+  return events.map((e, i) => {
+    if (!e.tie || canTie(events, i)) return e;
+    const { tie, ...rest } = e;
+    return rest;
+  });
+}
+
+/**
+ * Tie note i to the next note, or untie it if it is tied.
+ * If the next event isn't a note with a shared pitch, a copy of note i is inserted after it and tied to,
+ * so pressing the shortcut again extends the chain. Returns {tune, index} where index is the note to select.
+ */
+export function toggleTie(tune, i) {
+  const e = tune.events[i];
+  if (!e || e.rest) return { error: 'not-a-note' };
+  if (e.tie) return { ...replace(tune, i, (({ tie, ...r }) => r)(e)), index: i };
+  if (canTie(tune.events, i)) return { ...replace(tune, i, { ...e, tie: true }), index: i };
+  const { tie, ...copy } = e;
+  const r = withEvents(tune, [...tune.events.slice(0, i), { ...e, tie: true }, copy, ...tune.events.slice(i + 1)]);
+  return r.error ? r : { ...r, index: i + 1 };
+}
