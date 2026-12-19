@@ -146,10 +146,17 @@ function stopPlayback() {
   player.stop(); playing = []; paintClasses(); syncPlay();
 }
 
+// Playback follows whole lines: when the playing note's system needs scrolling, scroll once so
+// every note of that system (its full height, ledger lines included) is visible, instead of
+// nudging the view note by note as the melody goes lower. If a system is taller than the view,
+// fall back to keeping the playing note itself visible.
 function scrollToEvent(key) {
   const [s, i] = key.split(':');
   const g = host.querySelector(`.ev[data-s="${s}"][data-i="${i}"]`);
-  if (g && g.scrollIntoView) g.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  if (!g || !g.scrollIntoView) return;
+  const sys = g.closest('g.sys');
+  const fits = sys && sys.getBoundingClientRect().height <= window.innerHeight;
+  (fits ? sys : g).scrollIntoView({ block: 'nearest', behavior: 'smooth' });
 }
 
 // ---------- rendering ----------
