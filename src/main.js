@@ -369,7 +369,8 @@ function sync() {
   $('dot').disabled = !canDot(dur) && dur < 5;
   $('rest').classList.toggle('on', !!(sel && sel.rest));
   $('tie').disabled = !(sel && !sel.rest);
-  $('tie').classList.toggle('on', !!(sel && sel.tie));
+  $('tie').classList.toggle('on', !!(sel && sel.tie && (M.pitchesOf(sel).length < 2
+    || M.tiedPitches(M.staffEvents(store.tune, staffIdx(store.cursor)), store.cursor.index).some(p => M.samePitch(p, M.pitchesOf(sel)[selectedTone(store.tune, store.cursor)])))));
   const isNote = !!(sel && !sel.rest), sp = selectedPitch(store.tune, store.cursor);
   document.querySelectorAll('[data-alter]').forEach(b => {
     const a = +b.dataset.alter;

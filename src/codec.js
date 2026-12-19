@@ -3,7 +3,7 @@
 // Schema: src/tune.proto. Spec: DESIGN.md, "URL format". Pure, no DOM.
 import { TIMES } from './theory.js';
 import { defaultTune, capacity, trimToCapacity, tidyTies, MAX_MEASURES } from './model.js';
-import { planVoice, writeVoice, parseVoice, resolveVoice, writeTies, readTies } from './voice.js';
+import { planVoice, writeVoice, parseVoice, resolveVoice, writeTies, readTies, writeTieMasks, readTieMasks } from './voice.js';
 
 import { INSTRUMENTS, instrumentIndex } from './instruments.js';
 export const VERSION = 2;
@@ -79,6 +79,9 @@ export function encode(t) {
   // Field 13 (and Staff field 5): which events are tied to the next one (writeTies in voice.js).
   const ties = writeTies(t.events);
   if (ties.length) bytes(13, ties);
+  // Field 14 (and Staff field 6): which pitches a partly tied chord ties (writeTieMasks in voice.js).
+  const masks = writeTieMasks(t.events);
+  if (masks.length) bytes(14, masks);
   if (t.staff2) {
     const sub = [];
     if (t.staff2.clef === 'bass') { writeVarint(sub, 1 << 3); writeVarint(sub, 1); }
@@ -87,6 +90,8 @@ export function encode(t) {
       writeVarint(sub, (4 << 3) | 2); writeVarint(sub, voice.length); for (const x of voice) sub.push(x);
       const ties2 = writeTies(t.staff2.events);
       if (ties2.length) { writeVarint(sub, (5 << 3) | 2); writeVarint(sub, ties2.length); for (const x of ties2) sub.push(x); }
+      const masks2 = writeTieMasks(t.staff2.events);
+      if (masks2.length) { writeVarint(sub, (6 << 3) | 2); writeVarint(sub, masks2.length); for (const x of masks2) sub.push(x); }
     }
     bytes(9, sub);
   }
@@ -125,7 +130,7 @@ export function decode(fragment) {
     if (v < lo || v > hi) { repaired = true; return Math.max(lo, Math.min(hi, v)); }
     return v;
   };
-  let eventBytes = [], voiceBytes = null, tieBytes = [];
+  let eventBytes = [], voiceBytes = null, tieBytes = [], maskBytes = [];
   const chordChunks = [];
   let staff2Chunk = null;
   try {
@@ -151,6 +156,7 @@ export function decode(fragment) {
         else if (field === 9) staff2Chunk = chunk;
         else if (field === 10) voiceBytes = chunk;
         else if (field === 13) tieBytes = chunk;
+        else if (field === 14) maskBytes = chunk;
       } else if (wire === 1) i += 8;
       else if (wire === 5) i += 4;
       else { repaired = true; break; }
@@ -168,14 +174,14 @@ export function decode(fragment) {
   } else {
     // v2: copies in the second staff may reach back into the first, so resolve it untrimmed.
     const v1 = resolveVoice(parseVoice(voiceBytes || []), tune.key, tune.clef);
-    const events1 = applyTies(trimToCapacity(v1.events, cap), tieBytes);
+    const events1 = applyTies(trimToCapacity(v1.events, cap), tieBytes, maskBytes);
     first = { events: events1, repaired: v1.repaired || events1.length < v1.events.length };
     if (staff2Chunk) {
       const st = decodeStaff(staff2Chunk);
       if (!st) second = false;
       else {
         const v2 = resolveVoice(parseVoice(st.voiceBytes || []), tune.key, st.clef, v1.events);
-        const events = applyTies(trimToCapacity(v2.events, cap), st.tieBytes);
+        const events = applyTies(trimToCapacity(v2.events, cap), st.tieBytes, st.maskBytes);
         second = { clef: st.clef, events, repaired: v2.repaired || events.length < v2.events.length };
       }
     }
@@ -191,11 +197,12 @@ export function decode(fragment) {
 }
 
 /** Mark the events the tie field names. Ties that don't join two notes with a shared pitch are dropped. */
-function applyTies(events, bytes) {
+function applyTies(events, bytes, maskBytes = []) {
   const idx = readTies(bytes);
   if (!idx.length) return events;
   const out = events.map(e => ({ ...e }));
-  for (const i of idx) if (out[i] && !out[i].rest) out[i].tie = true;
+  const masks = readTieMasks(maskBytes, out);
+  for (const i of idx) if (out[i] && !out[i].rest) out[i].tie = masks.get(i)?.length ? masks.get(i) : true;
   return tidyTies(out);
 }
 
@@ -229,7 +236,7 @@ function readVoice(eventBytes, chordChunks, cap) {
 
 /** Decode the Staff sub-message (field 9, v1 and v2); returns null if malformed. */
 function decodeStaff(bytes) {
-  let i = 0, clef = 'treble', eventBytes = [], voiceBytes = null, tieBytes = [];
+  let i = 0, clef = 'treble', eventBytes = [], voiceBytes = null, tieBytes = [], maskBytes = [];
   const chordChunks = [];
   const varint = () => {
     let v = 0, shift = 0;
@@ -242,11 +249,11 @@ function decodeStaff(bytes) {
       if (wire === 0) { const v = varint(); if (field === 1) clef = v === 1 ? 'bass' : 'treble'; }
       else if (wire === 2) {
         const len = varint(), c = bytes.slice(i, i + len); i += len;
-        if (field === 2) eventBytes = c; else if (field === 3) chordChunks.push(c); else if (field === 4) voiceBytes = c; else if (field === 5) tieBytes = c;
+        if (field === 2) eventBytes = c; else if (field === 3) chordChunks.push(c); else if (field === 4) voiceBytes = c; else if (field === 5) tieBytes = c; else if (field === 6) maskBytes = c;
       } else return null;
     }
   } catch { return null; }
-  return { clef, eventBytes, chordChunks, voiceBytes, tieBytes };
+  return { clef, eventBytes, chordChunks, voiceBytes, tieBytes, maskBytes };
 }
 
 /** Decode one Chord sub-message; returns null if malformed. */

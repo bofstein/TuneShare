@@ -1,3 +1,4 @@
+import { tuneNotes } from '../src/audio.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { toMusicXML } from '../src/musicxml.js';
@@ -182,7 +183,7 @@ test('with both staves taken, voices merge into tied chords that keep every note
   const tied = { dur: 2, step: 2, oct: 4, alter: 0, tones: [{ step: 0, oct: 5, alter: 0 }] };
   assert.deepEqual(r.tune.events.map(e => [...[e, ...(e.tones || [])].map(p => 'CDEFGAB'[p.step] + p.oct)].join('+') + (e.tie ? '~' : '')),
     ['E4+C5~', 'F4+C5~', 'G4+C5~', 'A4+C5']);
-  assert.deepEqual(r.tune.events[0], { ...tied, tie: true });
+  assert.deepEqual(r.tune.events[0], { ...tied, tie: [{ step: 0, oct: 5, alter: 0 }] });   // only the held C5 (issue #71)
   assert.deepEqual(r.tune.staff2.events, [...parse('C3:w')]);
   assert.match(r.changes.join(), /2 voices are merged into chords/);
   assert.deepEqual(r.lost, []);
@@ -210,4 +211,19 @@ test('a voice made only of rests is not a voice', () => {
   assert.deepEqual(r.tune.events, [...parse('C5:w')]);
   assert.equal(r.tune.staff2, undefined);
   assert.deepEqual(r.voiceChoices, []);
+});
+
+test('merged voices tie only the held pitch, even where the moving voice repeats a note (issue #71)', () => {
+  const lower = `<attributes><staves>2</staves></attributes>`;
+  // Voice 1 holds C4 for two beats; voice 2 strikes E4 twice.
+  const body = two([['C4', 8], ['D4', 8]], [['E4', 4], ['E4', 4], ['F4', 8]], lower).replace('</measure>', `<backup><duration>16</duration></backup>${note('C3', 16).replace('</voice>', '</voice><staff>2</staff>')}</measure>`);
+  const r = fromMusicXML(body);
+  const ev = r.tune.events;
+  assert.deepEqual(ev[0].tie, [{ step: 0, oct: 4, alter: 0 }]);
+  assert.equal(ev[1].tie, undefined);
+  // The repeated E4 is struck twice; C4 sounds once.
+  const notes = tuneNotes(r.tune).notes.filter(n => n.t0 < 1e9);
+  const midis = notes.map(n => n.midi).filter(m => m >= 60);
+  assert.deepEqual(midis.filter(m => m === 64).length, 2);
+  assert.deepEqual(midis.filter(m => m === 60).length, 1);
 });

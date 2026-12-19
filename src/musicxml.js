@@ -3,7 +3,7 @@
 // and ties between notes (`tie` in model.js) tie each shared pitch.
 import { LETTERS, keyAlter } from './theory.js';
 import { pitchesOf, staffList } from './model.js';
-import { buildPieces, tiedPitch } from './layout.js';
+import { buildPieces, tiedOn, tiedIn } from './layout.js';
 import { INSTRUMENTS, DEFAULT_INSTRUMENT, instrumentIndex } from './instruments.js';
 
 // DIV, TYPE and CLEF are shared with the importer (musicxml-import.js), so the two stay in step.
@@ -18,7 +18,7 @@ export const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').r
 export const fileName = t => (t.title || 'tune').replace(/[\\/:*?"<>|]+/g, '').trim().slice(0, 80) + '.musicxml';
 
 function noteXml(p, pitch, chord, staffNo, voice, acc) {
-  const start = !p.rest && tiedPitch(p.tieTo, pitch), stop = !p.rest && tiedPitch(p.tieFrom, pitch);
+  const start = !p.rest && tiedOn(p, pitch), stop = !p.rest && tiedIn(p, pitch);
   const [type, dots] = TYPE[p.ticks], x = [];
   x.push('<note>');
   if (chord) x.push('<chord/>');
@@ -70,7 +70,7 @@ export function toMusicXML(tune) {
         if (p.rest) { x.push(noteXml(p, null, false, s + 1, s + 1)); continue; }
         pitchesOf(p.e).forEach((q, i) => {
           const line = q.oct * 7 + q.step, cur = line in seen ? seen[line] : keyAlter(tune.key, q.step);
-          const acc = !tiedPitch(p.tieFrom, q) && cur !== q.alter ? q.alter : null;
+          const acc = !tiedIn(p, q) && cur !== q.alter ? q.alter : null;
           seen[line] = q.alter;
           x.push(noteXml(p, q, i > 0, s + 1, s + 1, acc));
         });

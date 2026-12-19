@@ -5,7 +5,7 @@
 //   parseVoice   bytes → ops         (syntax only; lenient, never throws)
 //   resolveVoice ops → events        (pitches, durations, copies and shifts worked out)
 import { keyAlter } from './theory.js';
-import { MAX_MEASURES } from './model.js';
+import { MAX_MEASURES, pitchesOf } from './model.js';
 
 export const MAX_VOICE_EVENTS = MAX_MEASURES * 16;   // every measure of 4/4 in 16ths
 const MAX_DIA = 69;                      // highest pitch the 12-bit v1 codes could hold, B9
@@ -282,5 +282,41 @@ export function readTies(bytes) {
   try {
     while (r.pos < r.end && out.length < MAX_VOICE_EVENTS) { prev += r.eg() + 1; out.push(prev); }
   } catch { /* padding or a cut-off number: done */ }
+  return out;
+}
+
+// ---------- partial ties ----------
+// A chord tied on only some of its pitches (`tie` is a list, see model.js) is also listed in the tie field
+// above, so an older app ties the whole chord. Tune field 14 / Staff field 6 says which pitches: for each
+// such event, its index as an Exp-Golomb gap (as above), then one bit per pitch of the event, lowest
+// pitch first, 1 = tied.
+const byLine = e => pitchesOf(e).sort((a, b) => (a.oct * 7 + a.step) - (b.oct * 7 + b.step));
+const samePitch = (a, b) => a.step === b.step && a.oct === b.oct && a.alter === b.alter;
+
+/** Events → partial-tie bytes (empty when every tie is whole). */
+export function writeTieMasks(events) {
+  const w = new BitWriter();
+  let prev = -1;
+  events.forEach((e, i) => {
+    if (!Array.isArray(e.tie)) return;
+    w.eg(i - prev - 1); prev = i;
+    for (const p of byLine(e)) w.put(e.tie.some(q => samePitch(p, q)) ? 1 : 0, 1);
+  });
+  return w.bytes();
+}
+
+/** Partial-tie bytes → Map(event index → tied pitches). Needs the events for their pitch counts. */
+export function readTieMasks(bytes, events) {
+  const r = new BitReader(bytes), out = new Map();
+  let prev = -1;
+  try {
+    while (r.pos < r.end) {
+      prev += r.eg() + 1;
+      const e = events[prev];
+      if (!e || e.rest) break;
+      const ps = byLine(e).filter(() => r.get(1));
+      out.set(prev, ps);
+    }
+  } catch { /* padding or cut off: done */ }
   return out;
 }

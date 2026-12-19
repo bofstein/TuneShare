@@ -1,6 +1,6 @@
 // Web Audio physical/spectral synth, per-pitch buffer cache, and lookahead scheduler. See DESIGN.md.
 import { freqOf, midiOf, ticksOf } from './theory.js';
-import { pitchesOf, samePitch, staffList, used } from './model.js';
+import { pitchesOf, staffList, tiesPitch, used } from './model.js';
 
 export const SYNTH_SR = 32000;
 const SUSTAINED = new Set(['violin', 'cello', 'trumpet', 'flute', 'sax', 'choir', 'synth']);
@@ -1213,10 +1213,10 @@ function collectNotes(tune, staves, startTime, fromTick, secPerTick, mt, pending
         const level = chordLevel(ps.length);
         ps.forEach(p => {
           // A pitch tied in from the previous note is already sounding (unless playback started on this note).
-          if (prev?.tie && t - ticksOf(prev) >= fromTick && pitchesOf(prev).some(q => samePitch(p, q))) return;
+          if (tiesPitch(prev, e, p) && t - ticksOf(prev) >= fromTick) return;
           // A pitch tied onward sounds once, through the last note of its tie chain.
           let j = i, tj = t;
-          while (st.events[j].tie && pitchesOf(st.events[j + 1]).some(q => samePitch(p, q))) { tj += ticksOf(st.events[j]); j++; }
+          while (tiesPitch(st.events[j], st.events[j + 1], p)) { tj += ticksOf(st.events[j]); j++; }
           const dur = j === i ? ringDur : (tj - t + phraseSustainTicks(st.events, j, tj, mt, inst)) * secPerTick;
           pending.push({ midi: midiOf(p), t0, dur, level, phraseStart });
         });
