@@ -71,11 +71,15 @@ async function unzipScore(b) {
 }
 
 /**
- * Parse MusicXML text. Returns { tune, lost: [{what, count}], changes: [string], title }
+ * Parse MusicXML text. Returns { tune, lost: [{what, count}], changes: [string], staffLabels, voiceChoices }
  * or { error } with a message that says which part of the file can't be imported.
+ * A staff with more than one voice is imported whole by default (DESIGN.md, "MusicXML import"):
+ * the second voice goes on the free second staff if there is one, else the voices merge into tied
+ * chords. `opts.voices[i]` set to a voice id keeps only that voice of source staff i instead;
+ * `voiceChoices` lists, per source staff, the voices there are to choose from.
  */
-export function fromMusicXML(text) {
-  try { return importScore(text); } catch (e) {
+export function fromMusicXML(text, opts = {}) {
+  try { return importScore(text, opts); } catch (e) {
     if (e instanceof Incompatible) return { error: e.message };
     if (/^Not valid XML/.test(e.message)) return { error: `This file isn't readable MusicXML (${e.message.replace('Not valid XML: ', '')}).` };
     throw e;
@@ -119,7 +123,7 @@ function partList(score) {
   return parts;
 }
 
-function importScore(text) {
+function importScore(text, opts) {
   const doc = parseXml(text);
   const score = doc.kids.find(k => k.name === 'score-partwise' || k.name === 'score-timewise');
   if (!score) throw new Incompatible("This file isn't a MusicXML score (no <score-partwise> found).");
@@ -246,6 +250,30 @@ function importScore(text) {
   if (!slots.length || !slots.some(s => s.notes.length)) throw new Incompatible('No notes were found in this score.');
   if (!time) { time = '4/4'; tpm = 16; changes.push('The score has no time signature, so 4/4 is used.'); }
 
+  // Voices. A voice counts only if it has notes; one made of rests is dropped.
+  const voiceChoices = [];
+  slots.forEach((s, i) => {
+    const ids = [...new Set(s.notes.filter(n => !n.rest).map(n => n.voice))];
+    if (ids.length < 2) { s.notes = s.notes.filter(n => !n.rest || !ids.length || n.voice === ids[0]); return; }
+    voiceChoices.push({ staff: i, label: s.label, voices: ids.map(id => ({ id, notes: s.notes.filter(n => !n.rest && n.voice === id).length })) });
+    const pick = opts.voices?.[i];
+    if (pick != null && ids.includes(pick)) {
+      s.notes = s.notes.filter(n => n.voice === pick);
+      changes.push(`${s.label}: only voice ${pick} is kept; ${ids.length === 2 ? 'the other voice is' : 'the other voices are'} left out.`);
+    } else s.multi = ids;
+  });
+  if (slots.length === 1 && slots[0].multi) {                // room for a second staff: the other voices go there
+    const s = slots[0], [first, ...rest] = s.multi, name = s.label, vs = `voice${rest.length > 1 ? 's' : ''} ${rest.join(', ')}`;
+    slots.push({ label: `${name} (${vs})`, part: s.part, clef: s.clef, notes: s.notes.filter(n => n.voice !== first), multi: rest.length > 1 ? rest : null });
+    Object.assign(s, { label: `${name} (voice ${first})`, notes: s.notes.filter(n => n.voice === first), multi: null });
+    changes.push(`${name}: ${vs} ${rest.length > 1 ? 'are' : 'is'} written on a second staff.`);
+  }
+  for (const s of slots) {
+    if (!s.multi) continue;
+    s.notes = s.notes.filter(n => !n.rest);                  // in a merge, silence is wherever no voice sounds
+    changes.push(`${s.label}: its ${s.multi.length} voices are merged into chords, with ties where one voice holds a note while another moves.`);
+  }
+
   // Clefs: exact matches keep theirs; anything else becomes treble or bass by where the notes sit.
   for (const s of slots) {
     if (typeof s.clef === 'string') continue;
@@ -261,10 +289,9 @@ function importScore(text) {
   }
 
   // Build each staff's event list.
-  const counts = { voices: 0, split: 0, chords: 0, rounded: 0 };
-  const staves = slots.map(s => buildEvents(s, tpm, counts));
+  const counts = { split: 0, chords: 0, rounded: 0 };
+  const staves = slots.map(s => (s.multi ? mergeVoices(s, tpm, counts) : buildEvents(s, tpm, counts)));
   if (dropped.length) lose(`staves after the first two (${dropped.join(', ')})`);
-  if (counts.voices) lose('extra voices on a staff (overlapping notes)', counts.voices);
   if (counts.rounded) changes.push(`${counts.rounded} note${counts.rounded > 1 ? 's were' : ' was'} rounded to the nearest 16th.`);
   if (counts.split) changes.push(`${counts.split} note${counts.split > 1 ? 's' : ''} with lengths TuneShare can't write ${counts.split > 1 ? 'were' : 'was'} split into shorter tied notes.`);
   if (counts.chords) changes.push(`${counts.chords} chord${counts.chords > 1 ? 's' : ''} with more than ${MAX_CHORD_NOTES} notes kept the top ${MAX_CHORD_NOTES}.`);
@@ -291,7 +318,7 @@ function importScore(text) {
   if (slots[1]) tune.staff2 = { clef: slots[1].clef, events: staves[1] };
   if (bpm && (bpm < 40 || bpm > 240)) changes.push(`Tempo ${Math.round(bpm)} is outside 40–240 and was set to ${tune.bpm}.`);
   const lost = Object.entries(lostCounts).map(([what, count]) => ({ what, count })).sort((a, b) => b.count - a.count);
-  return { tune, lost, changes, truncated, staffLabels: slots.map(s => s.label) };
+  return { tune, lost, changes, truncated, staffLabels: slots.map(s => s.label), voiceChoices };
 }
 
 function nameGuess(name = '') {
@@ -320,32 +347,56 @@ function lengths(len) {
   return out;
 }
 
-function buildEvents(slot, tpm, counts) {
-  // One voice per staff: the first voice that appears. Other voices merge into chords when they line up.
-  const main = slot.notes.find(n => !n.rest)?.voice ?? slot.notes[0]?.voice;
-  const primary = slot.notes.filter(n => n.voice === main).sort((a, b) => a.on - b.on);
-  for (const n of slot.notes) {
-    if (n.voice === main || n.rest) continue;
-    const host = primary.find(p => p.on === n.on && p.len === n.len);
-    if (host && !host.rest) host.pitches.push(...n.pitches);
-    else if (host && host.rest) { host.rest = false; host.pitches = [...n.pitches]; host.tieStart = n.tieStart; host.tieStop = n.tieStop; }
-    else if (!primary.some(p => !p.rest && p.on < n.on + n.len && n.on < p.on + p.len)) primary.push(n);
-    else counts.voices++;
+/** Highest MAX_CHORD_NOTES distinct pitches, lowest first (like notes added on the staff). */
+function chordPitches(pitches, counts) {
+  let ps = [...new Map(pitches.map(p => [pitchKey(p), p])).values()].sort((a, b) => (b.oct * 7 + b.step) - (a.oct * 7 + a.step));
+  if (ps.length > MAX_CHORD_NOTES) { counts.chords++; ps = ps.slice(0, MAX_CHORD_NOTES); }
+  return ps.reverse();
+}
+
+/**
+ * Several voices on one staff → one event list. Cut the staff at every note start and end in any
+ * voice; each slice is a chord of every pitch sounding then, tied on where a note goes on sounding
+ * (or the source ties it). A note held under a moving voice so becomes tied chords and sounds once.
+ * A tie joins every pitch two events share, so a held pitch that another voice strikes again
+ * merges into the held note.
+ */
+function mergeVoices(slot, tpm, counts) {
+  const notes = slot.notes.filter(n => n.len > 0);
+  for (const n of notes) if (n.rounded) counts.rounded++;
+  const cuts = [...new Set(notes.flatMap(n => [n.on, n.on + n.len]).concat(0))].sort((a, b) => a - b);
+  const out = [];
+  for (let i = 0; i < cuts.length - 1; i++) {
+    const a = cuts[i], b = cuts[i + 1];
+    const on = notes.filter(n => n.on <= a && a < n.on + n.len);
+    if (!on.length) { out.push(...restsBetween(a, b, tpm)); continue; }
+    const ps = chordPitches(on.flatMap(n => n.pitches), counts);
+    const next = notes.filter(n => n.on === b);
+    const held = on.some(n => n.on + n.len > b)
+      || on.some(n => n.on + n.len === b && n.tieStart && next.some(m => m.tieStop && m.pitches.some(p => n.pitches.some(q => pitchKey(p) === pitchKey(q)))));
+    const pieces = lengths(b - a);
+    pieces.forEach((v, k) => {
+      const ev = withPitches({ dur: TICKS_TO_DUR[v] }, ps);
+      if (k < pieces.length - 1 || held) ev.tie = true;
+      out.push(ev);
+    });
   }
-  primary.sort((a, b) => a.on - b.on || a.rest - b.rest);
+  return tidyTies(out);
+}
+
+function buildEvents(slot, tpm, counts) {
+  // One voice (the caller has picked it): sort it, fill gaps with rests, join source ties.
+  const primary = slot.notes.slice().sort((a, b) => a.on - b.on || a.rest - b.rest);
 
   const out = [];
   let t = 0, prev = null;                                    // prev: last note event, with its end tick
   for (const n of primary) {
     if (n.len <= 0) continue;
-    if (n.on < t) { if (!n.rest) counts.voices++; continue; }
+    if (n.on < t) continue;                                  // overlaps the note before (malformed file)
     if (n.on > t) { out.push(...restsBetween(t, n.on, tpm)); t = n.on; prev = null; }
     if (n.rounded) counts.rounded++;
     if (n.rest) { out.push(...restsBetween(t, t + n.len, tpm)); t += n.len; prev = null; continue; }
-    // Dedupe, then keep the top MAX_CHORD_NOTES pitches.
-    let ps = [...new Map(n.pitches.map(p => [pitchKey(p), p])).values()].sort((a, b) => (b.oct * 7 + b.step) - (a.oct * 7 + a.step));
-    if (ps.length > MAX_CHORD_NOTES) { counts.chords++; ps = ps.slice(0, MAX_CHORD_NOTES); }
-    ps.reverse();                                            // lowest first, like notes added on the staff
+    const ps = chordPitches(n.pitches, counts);
     const tiedIn = n.tieStop && prev && prev.end === t;
     if (tiedIn && sameChord(prev.ps, ps)) {
       const total = DUR_TICKS[prev.ev.dur] + n.len;

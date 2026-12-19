@@ -144,20 +144,36 @@ export function initImport({ openBtn, fileInput, sheetEl, els, cardEl, onImport,
   };
   async function openFile(file) {
     const mod = await import('./musicxml-import.js');
-    let r;
-    try { r = mod.fromMusicXML(await mod.readMusicXmlFile(await file.arrayBuffer())); } catch (e) { r = { error: e.message || "This file couldn't be read." }; }
+    let r, text;
+    try { text = await mod.readMusicXmlFile(await file.arrayBuffer()); r = mod.fromMusicXML(text); } catch (e) { r = { error: e.message || "This file couldn't be read." }; }
     if (r.error) { toast({ kind: 'warn', title: `Can't import ${file.name}`, body: r.error, ms: 12000 }); return; }
-    pending = r;
-    const t = r.tune, name = t.title || file.name;
-    els.title.textContent = `Import “${name}”?`;
-    els.replace.textContent = 'This replaces the tune you have open now. You can undo it with Ctrl+Z.';
-    const staves = t.staff2 ? `2 staves (${r.staffLabels.join(' and ')})` : `1 staff (${r.staffLabels[0]})`;
-    els.summary.textContent = `${t.measures} measure${t.measures > 1 ? 's' : ''} in ${t.time}, ${staves}, ${mod.instrumentLabel(t.instrument || 'piano')}.`;
-    const section = (head, items) => (items.length ? `<h3>${head}</h3><ul>${items.map(i => `<li>${esc(i)}</li>`).join('')}</ul>` : '');
-    const lost = r.lost.map(l => (l.count > 1 ? `${cap(l.what)} (${l.count})` : cap(l.what)));
-    els.details.innerHTML = section('Changed to fit TuneShare', mod.describeImport(r))
-      + (lost.length ? section("Won't be imported", lost)
-        : `<p>Nothing in this file is left out. TuneShare doesn't keep things like ${mod.COMMON_LOSSES.join(', ')}, and this file has none of them.</p>`);
+    const voices = {};                                       // source staff → kept voice id; absent = all voices
+    const show = () => {
+      pending = r;
+      const t = r.tune, name = t.title || file.name;
+      els.title.textContent = `Import “${name}”?`;
+      els.replace.textContent = 'This replaces the tune you have open now. You can undo it with Ctrl+Z.';
+      const staves = t.staff2 ? `2 staves (${r.staffLabels.join(' and ')})` : `1 staff (${r.staffLabels[0]})`;
+      els.summary.textContent = `${t.measures} measure${t.measures > 1 ? 's' : ''} in ${t.time}, ${staves}, ${mod.instrumentLabel(t.instrument || 'piano')}.`;
+      const section = (head, items) => (items.length ? `<h3>${head}</h3><ul>${items.map(i => `<li>${esc(i)}</li>`).join('')}</ul>` : '');
+      const lost = r.lost.map(l => (l.count > 1 ? `${cap(l.what)} (${l.count})` : cap(l.what)));
+      // A staff with several voices: keep them all (the default) or only one.
+      const pick = r.voiceChoices.map(c => `<label class="import-voices">${esc(c.label)} has ${c.voices.length} voices:
+        <select data-staff="${c.staff}"><option value="">Keep all voices</option>${c.voices.map(v => `<option value="${esc(v.id)}"${voices[c.staff] === v.id ? ' selected' : ''}>Only voice ${esc(v.id)} (${v.notes} note${v.notes > 1 ? 's' : ''})</option>`).join('')}</select></label>`).join('');
+      els.details.innerHTML = (pick ? `<h3>Voices</h3>${pick}` : '')
+        + section('Changed to fit TuneShare', mod.describeImport(r))
+        + (lost.length ? section("Won't be imported", lost)
+          : `<p>Nothing in this file is left out. TuneShare doesn't keep things like ${mod.COMMON_LOSSES.join(', ')}, and this file has none of them.</p>`);
+      for (const sel of els.details.querySelectorAll('select[data-staff]')) {
+        sel.onchange = () => {
+          if (sel.value) voices[sel.dataset.staff] = sel.value; else delete voices[sel.dataset.staff];
+          r = mod.fromMusicXML(text, { voices });
+          show();
+          els.details.querySelector(`select[data-staff="${sel.dataset.staff}"]`)?.focus();
+        };
+      }
+    };
+    show();
     sheetEl.hidden = false;
     els.ok.focus();
   }
