@@ -159,3 +159,55 @@ async function makeZip(files) {
   let p = 0; for (const a of all) { out.set(a, p); p += a.length; }
   return out;
 }
+
+// Two voices on one staff (issue #66): a held note over a moving line, and offset eighths.
+const two = (v1, v2, staves = '') => score(`<measure number="1">${attrs({ div: 4 })}${staves}${v1.map(([p, d]) => note(p, d)).join('')}<backup><duration>16</duration></backup>${v2.map(([p, d]) => (p === 'r' ? `<note><rest/><duration>${d}</duration><voice>2</voice></note>` : note(p, d).replace('<voice>1', '<voice>2'))).join('')}</measure>`);
+const HELD = [[['C5', 16]], [['E4', 4], ['F4', 4], ['G4', 4], ['A4', 4]]];
+
+test('a second voice goes on the free second staff', () => {
+  const r = fromMusicXML(two(...HELD));
+  assert.deepEqual(r.tune.events, [...parse('C5:w')]);
+  assert.deepEqual(r.tune.staff2.events, [...parse('E4:q F4:q G4:q A4:q')]);
+  assert.equal(r.tune.staff2.clef, 'treble');
+  assert.deepEqual(r.staffLabels, ['Flute (voice 1)', 'Flute (voice 2)']);
+  assert.match(r.changes.join(), /voice 2 is written on a second staff/);
+  assert.deepEqual(r.lost, []);
+  assert.deepEqual(r.voiceChoices, [{ staff: 0, label: 'Flute', voices: [{ id: '1', notes: 1 }, { id: '2', notes: 4 }] }]);
+});
+
+test('with both staves taken, voices merge into tied chords that keep every note', () => {
+  const lower = `<attributes><staves>2</staves></attributes>`;
+  const body = two(...HELD, lower).replace('</measure>', `<backup><duration>16</duration></backup>${note('C3', 16).replace('</voice>', '</voice><staff>2</staff>')}</measure>`);
+  const r = fromMusicXML(body);
+  const tied = { dur: 2, step: 2, oct: 4, alter: 0, tones: [{ step: 0, oct: 5, alter: 0 }] };
+  assert.deepEqual(r.tune.events.map(e => [...[e, ...(e.tones || [])].map(p => 'CDEFGAB'[p.step] + p.oct)].join('+') + (e.tie ? '~' : '')),
+    ['E4+C5~', 'F4+C5~', 'G4+C5~', 'A4+C5']);
+  assert.deepEqual(r.tune.events[0], { ...tied, tie: true });
+  assert.deepEqual(r.tune.staff2.events, [...parse('C3:w')]);
+  assert.match(r.changes.join(), /2 voices are merged into chords/);
+  assert.deepEqual(r.lost, []);
+});
+
+test('merged voices: offset rhythms, rests where no voice sounds, source ties kept', () => {
+  const lower = `<attributes><staves>2</staves></attributes>`;
+  const tieStart = note('G4', 4).replace('<voice>', '<tie type="start"/><voice>'), tieStop = note('G4', 4).replace('<voice>', '<tie type="stop"/><voice>');
+  const body = score(`<measure number="1">${attrs({ div: 4 })}${lower}${note('C5', 8)}${tieStart}${tieStop}<backup><duration>16</duration></backup><note><rest/><duration>2</duration><voice>2</voice></note>${note('E4', 2).replace('<voice>1', '<voice>2')}<note><rest/><duration>12</duration><voice>2</voice></note><backup><duration>16</duration></backup>${note('C3', 16).replace('</voice>', '</voice><staff>2</staff>')}</measure>`);
+  const r = fromMusicXML(body);
+  const show = r.tune.events.map(e => (e.rest ? 'r' : [e, ...(e.tones || [])].map(p => 'CDEFGAB'[p.step] + p.oct).join('+')) + `/${e.dur}` + (e.tie ? '~' : ''));
+  assert.deepEqual(show, ['C5/1~', 'E4+C5/1~', 'C5/2', 'G4/2~', 'G4/2']);
+});
+
+test('keeping one voice: the picked voice only, no second staff', () => {
+  const r = fromMusicXML(two(...HELD), { voices: { 0: '2' } });
+  assert.deepEqual(r.tune.events, [...parse('E4:q F4:q G4:q A4:q')]);
+  assert.equal(r.tune.staff2, undefined);
+  assert.match(r.changes.join(), /only voice 2 is kept/);
+  assert.equal(r.voiceChoices.length, 1);
+});
+
+test('a voice made only of rests is not a voice', () => {
+  const r = fromMusicXML(two([['C5', 16]], [['r', 16]]));
+  assert.deepEqual(r.tune.events, [...parse('C5:w')]);
+  assert.equal(r.tune.staff2, undefined);
+  assert.deepEqual(r.voiceChoices, []);
+});
