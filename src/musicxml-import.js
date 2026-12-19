@@ -358,8 +358,8 @@ function chordPitches(pitches, counts) {
  * Several voices on one staff → one event list. Cut the staff at every note start and end in any
  * voice; each slice is a chord of every pitch sounding then, tied on where a note goes on sounding
  * (or the source ties it). A note held under a moving voice so becomes tied chords and sounds once.
- * A tie joins every pitch two events share, so a held pitch that another voice strikes again
- * merges into the held note.
+ * Only the held pitches tie (a tie list, see model.js), so the moving voice is struck again even
+ * where it repeats a pitch.
  */
 function mergeVoices(slot, tpm, counts) {
   const notes = slot.notes.filter(n => n.len > 0);
@@ -372,12 +372,15 @@ function mergeVoices(slot, tpm, counts) {
     if (!on.length) { out.push(...restsBetween(a, b, tpm)); continue; }
     const ps = chordPitches(on.flatMap(n => n.pitches), counts);
     const next = notes.filter(n => n.on === b);
-    const held = on.some(n => n.on + n.len > b)
-      || on.some(n => n.on + n.len === b && n.tieStart && next.some(m => m.tieStop && m.pitches.some(p => n.pitches.some(q => pitchKey(p) === pitchKey(q)))));
+    const holds = n => n.on + n.len > b
+      || (n.on + n.len === b && n.tieStart && next.some(m => m.tieStop && m.pitches.some(p => n.pitches.some(q => pitchKey(p) === pitchKey(q)))));
+    const heldKeys = new Set(on.filter(holds).flatMap(n => n.pitches.map(pitchKey)));
+    const held = ps.filter(p => heldKeys.has(pitchKey(p)));
     const pieces = lengths(b - a);
     pieces.forEach((v, k) => {
       const ev = withPitches({ dur: TICKS_TO_DUR[v] }, ps);
-      if (k < pieces.length - 1 || held) ev.tie = true;
+      if (k < pieces.length - 1) ev.tie = true;
+      else if (held.length) ev.tie = held.length === ps.length ? true : held;
       out.push(ev);
     });
   }

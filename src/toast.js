@@ -6,6 +6,7 @@ const ICON_OK = '<svg viewBox="0 0 24 24"><path d="M20 6L9 17l-5-5"/></svg>';
 
 export const ERRORS = {
   'chord-full': ['Chord is full', `Chords can have up to ${M.MAX_CHORD_NOTES} notes.`],
+  'not-shared': ['Nothing to tie to', 'The next chord doesn\'t have this note. Select a tied note of this chord to untie it.'],
   duplicate: ['Already in the chord', 'That line or space already has a note in this chord.'],
   'staff-not-empty': ["The lower staff isn't empty", 'Delete its notes first, or delete them all now.'],
 };

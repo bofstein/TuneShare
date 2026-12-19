@@ -120,3 +120,40 @@ test('MusicXML export writes ties between notes; import keeps them', () => {
   const back = fromMusicXML(toMusicXML(u)).tune;
   assert.deepEqual(back.events.slice(0, 2).map(e => !!e.tie), [true, false]);
 });
+
+// ---------- ties on some notes of a chord (issue #71) ----------
+const C4 = { step: 0, oct: 4, alter: 0 }, E4 = { step: 2, oct: 4, alter: 0 };
+const chords = (over = {}) => { const t = tune('C4:q C4:q', over); for (const e of t.events) e.tones = [{ ...E4 }]; return t; };
+
+test('toggleTie in a chord ties and unties just the selected tone', () => {
+  const t = chords();
+  const r = M.toggleTie(t, 0, 0);
+  assert.deepEqual(r.tune.events[0].tie, [C4]);
+  const both = M.toggleTie(r.tune, 0, 1);
+  assert.equal(both.tune.events[0].tie, true);
+  const off = M.toggleTie(both.tune, 0, 0);
+  assert.deepEqual(off.tune.events[0].tie, [E4]);
+  assert.equal(M.toggleTie(off.tune, 0, 1).tune.events[0].tie, undefined);
+});
+
+test('a partial tie is drawn, played, exported and linked only on its pitches', () => {
+  const t = chords({ measures: 1 });
+  t.events[0].tie = [C4];
+  assert.equal(paths(layout(t, { width: 1000 }), 0).length, 1 + paths(layout(chords({ measures: 1 }), { width: 1000 }), 0).length);
+  const notes = tuneNotes(t).notes;
+  assert.equal(notes.length, 3);
+  const xml = toMusicXML(t);
+  assert.equal((xml.match(/<tie type="start"\/>/g) || []).length, 1);
+  const back = decode(encode(t)).tune;
+  assert.deepEqual(back.events[0].tie, [C4]);
+  // Whole-chord ties still link as before (no extra field).
+  const w = chords(); w.events[0].tie = true;
+  assert.equal(decode(encode(w)).tune.events[0].tie, true);
+});
+
+test('tidyTies trims a tie list when its pitch leaves the next chord', () => {
+  const t = chords();
+  t.events[0].tie = [C4, E4];
+  const r = M.setTonePitch(t, 1, 0, { step: 1, oct: 4, alter: 0 });
+  assert.deepEqual(r.tune.events[0].tie, [E4]);
+});

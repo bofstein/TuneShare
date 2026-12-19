@@ -114,7 +114,7 @@ export function withPitches(e, pitches) {
   const [main, ...rest] = pitches;
   const out = { dur: e.dur, ...pitchOnly(main) };
   if (rest.length) out.tones = rest.map(pitchOnly);
-  if (e.tie) out.tie = true;
+  if (e.tie) out.tie = e.tie;
   return out;
 }
 
@@ -185,35 +185,71 @@ export const splice = (tune, index, count, events) =>
   withEvents(tune, [...tune.events.slice(0, index), ...events, ...tune.events.slice(index + count)]);
 
 // ---------- ties ----------
-// A note event with `tie: true` is tied to the next event of its staff: every pitch the two share
-// (same letter, octave and alteration) sounds once, for both lengths. Ties chain (A–A–A).
-// Invariant: `tie` is only set where the next event is a note sharing at least one pitch.
-// Edits keep it by running tidyTies, which drops ties an edit has broken.
+// A note event with `tie` set is tied to the next event of its staff. `tie: true` ties every pitch the
+// two share (same letter, octave and alteration); `tie: [pitch, ...]` ties only those pitches, so one
+// note of a chord can be held while the others are struck again. A tied pitch sounds once, for both
+// lengths. Ties chain (A–A–A).
+// Invariant: `tie` is only set where at least one of its pitches is in both events, and a list holds
+// only such pitches. Edits keep it by running tidyTies, which trims or drops ties an edit has broken.
 export const samePitch = (a, b) => a.step === b.step && a.oct === b.oct && a.alter === b.alter;
-export const shares = (a, b) => !!a && !!b && !a.rest && !b.rest && pitchesOf(a).some(p => pitchesOf(b).some(q => samePitch(p, q)));
+const has = (ps, p) => ps.some(q => samePitch(p, q));
+export const shares = (a, b) => !!a && !!b && !a.rest && !b.rest && pitchesOf(a).some(p => has(pitchesOf(b), p));
 export const canTie = (events, i) => shares(events[i], events[i + 1]);
 
-/** Drop tie flags that no longer join two notes with a shared pitch. Returns `events` itself if none. */
+/** Does event e's tie carry `pitch` on into `next`? */
+export const tiesPitch = (e, next, pitch) =>
+  !!e?.tie && !e.rest && !!next && !next.rest && (e.tie === true || has(e.tie, pitch))
+  && has(pitchesOf(e), pitch) && has(pitchesOf(next), pitch);
+
+/** The pitches of event i that its tie carries into event i + 1. */
+export const tiedPitches = (events, i) => pitchesOf(events[i]).filter(p => tiesPitch(events[i], events[i + 1], p));
+
+/** Drop tie flags that no longer join two notes with a shared pitch, and trim tie lists to the
+ *  pitches still tied. Returns `events` itself if nothing changes. */
 export function tidyTies(events) {
-  if (!events.some((e, i) => e.tie && !canTie(events, i))) return events;
-  return events.map((e, i) => {
-    if (!e.tie || canTie(events, i)) return e;
+  let changed = false;
+  const out = events.map((e, i) => {
+    if (!e.tie) return e;
+    if (e.tie === true && canTie(events, i)) return e;
+    const keep = e.tie === true ? [] : tiedPitches(events, i);
+    if (e.tie !== true && keep.length === e.tie.length) return e;
+    changed = true;
     const { tie, ...rest } = e;
-    return rest;
+    return keep.length ? { ...rest, tie: keep } : rest;
   });
+  return changed ? out : events;
 }
 
 /**
- * Tie note i to the next note, or untie it if it is tied.
- * If the next event isn't a note with a shared pitch, a copy of note i is inserted after it and tied to,
- * so pressing the shortcut again extends the chain. Returns {tune, index} where index is the note to select.
+ * Tie note i to the next note, or untie it.
+ * In a chord, `tone` (an index into pitchesOf) picks the one pitch to tie or untie; a single note
+ * ties or unties as a whole. If the pitch isn't in the next event and the note has no tie yet, a copy
+ * of the note is inserted after it and tied to, so pressing the shortcut again extends the chain.
+ * Returns {tune, index} where index is the note to select.
  */
-export function toggleTie(tune, i) {
+export function toggleTie(tune, i, tone = 0) {
   const e = tune.events[i];
   if (!e || e.rest) return { error: 'not-a-note' };
-  if (e.tie) return { ...replace(tune, i, (({ tie, ...r }) => r)(e)), index: i };
-  if (canTie(tune.events, i)) return { ...replace(tune, i, { ...e, tie: true }), index: i };
-  const { tie, ...copy } = e;
+  const ps = pitchesOf(e), next = tune.events[i + 1];
+  const untied = ({ tie, ...r }) => r;
+  if (ps.length > 1) {
+    const p = ps[Math.min(tone, ps.length - 1)];
+    const on = tiedPitches(tune.events, i);
+    if (has(on, p)) {
+      const keep = on.filter(q => !samePitch(q, p));
+      return { ...replace(tune, i, keep.length ? { ...e, tie: keep } : untied(e)), index: i };
+    }
+    if (next && !next.rest && has(pitchesOf(next), p)) {
+      const all = pitchesOf(e).filter(q => has(pitchesOf(next), q));
+      const keep = [...on, p];
+      return { ...replace(tune, i, { ...e, tie: keep.length === all.length ? true : keep }), index: i };
+    }
+    if (e.tie) return { error: 'not-shared' };
+  } else {
+    if (e.tie) return { ...replace(tune, i, untied(e)), index: i };
+    if (canTie(tune.events, i)) return { ...replace(tune, i, { ...e, tie: true }), index: i };
+  }
+  const copy = untied(e);
   const r = withEvents(tune, [...tune.events.slice(0, i), { ...e, tie: true }, copy, ...tune.events.slice(i + 1)]);
   return r.error ? r : { ...r, index: i + 1 };
 }
